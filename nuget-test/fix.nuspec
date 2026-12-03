@@ -28,7 +28,10 @@ More info about the wrapper is available in the projects GitHub repository.
     <file src="examples\sample-allOptions.xml" target="lib\net462-full\WinSW.NET462.xml" />
     <!-- Self-contained .NET executables. They are not assemblies to reference, so they go to tools\ instead of lib\. -->
     <file src="artifacts\publish\WinSW-x64.exe" target="tools\WinSW-x64.exe" />
+    <file src="examples\sample-allOptions.xml" target="tools\WinSW-x64.xml" />
     <file src="artifacts\publish\WinSW-x86.exe" target="tools\WinSW-x86.exe" />
+    <file src="examples\sample-allOptions.xml" target="tools\WinSW-x86.xml" />
     <file src="artifacts\publish\WinSW-arm64.exe" target="tools\WinSW-arm64.exe" />
+    <file src="examples\sample-allOptions.xml" target="tools\WinSW-arm64.xml" />
   </files>
 </package>
