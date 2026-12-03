@@ -47,21 +47,16 @@ jobs:
 
           # 2. plain service, no WinSW: the SCM starts powershell directly as rtuser.
           # It is not a real service, so the SCM gives up after 30 s, but the probe runs first.
-          sc.exe create probe-raw binPath= "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\p\probe.ps1 -Out C:\p\raw.txt" obj= ".\rtuser" password= "$pw" | Out-Host
+          sc.exe create probe-raw binPath= "cmd.exe /c whoami /groups /fo csv > C:\p\raw.csv" obj= ".\rtuser" password= "$pw" | Out-Host
           sc.exe start probe-raw | Out-Host
 
-          # 3. scheduled task as rtuser (batch logon)
-          $a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\p\probe.ps1 -Out C:\p\task.txt'
-          Register-ScheduledTask -TaskName probe-task -Action $a -User rtuser -Password $pw -RunLevel Limited | Out-Null
-          Start-ScheduledTask -TaskName probe-task
-          whoami /priv | Out-Null
-
           Start-Sleep 40
-          foreach ($f in 'winsw', 'raw', 'task') { "$f`t$(if (Test-Path C:\p\$f.txt) { Get-Content C:\p\$f.txt } else { 'no output' })" }
+          "winsw child (probe.ps1): $(Get-Content C:\p\winsw.txt)"
+          "raw service, no WinSW (whoami /groups): " + ((Import-Csv C:\p\raw.csv | Where-Object { $_.'Group Name' -like 'Mandatory Label*' -or $_.'Group Name' -in 'NT AUTHORITY\SERVICE','BUILTIN\Administrators' }).'Group Name' -join ', ')
           # who is the parent of the WinSW child
           $wp = (Get-CimInstance Win32_Service -Filter "Name='probe-winsw'").ProcessId
-          "winsw wrapper pid=$wp"
+          "winsw wrapper pid=$wp (started by the SCM): $(& .\probe1119\ptoken.ps1 -ProcessId $wp)"
+          "for reference, this runner step (admin, elevated): $(& .\probe1119\ptoken.ps1 -ProcessId $PID)"
           sc.exe query probe-raw | Out-Host
-          Get-ScheduledTaskInfo -TaskName probe-task | Format-List LastRunTime, LastTaskResult | Out-Host
           Get-WinEvent -LogName System -MaxEvents 30 | Where-Object { $_.Message -like '*probe-raw*' } | Format-List TimeCreated, Id, Message | Out-Host
           exit 0
