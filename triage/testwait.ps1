@@ -5,6 +5,7 @@ param([string]$Flavor)
 $dir = 'C:\t\testwait'
 $python = (Get-Command python).Source
 Get-WinSW $Flavor "$dir\svc.exe"
+"x`r`n" | Set-Content "$dir\key.txt" -NoNewline
 
 function Write-Config([string]$Stop) {
     @"
@@ -13,25 +14,34 @@ function Write-Config([string]$Stop) {
   <name>testwait</name>
   <description>triage</description>
   <executable>$python</executable>
-  <arguments>-c "import time; time.sleep(600)"</arguments>
+  <arguments>-c "import time; time.sleep(60)"</arguments>
   $Stop
 </service>
 "@ | Set-Content "$dir\svc.xml"
 }
 
 Show-Section 'testwait with stopexecutable + stoparguments'
-Write-Config '<stopexecutable>cmd.exe</stopexecutable><stoparguments>/c echo stop</stoparguments>'
-'x' | & "$dir\svc.exe" testwait 2>&1
-"exit code: $LASTEXITCODE"
+Write-Config '<stopexecutable>taskkill.exe</stopexecutable><stoparguments>/f /im python.exe</stoparguments>'
+$p = Start-Process "$dir\svc.exe" testwait -RedirectStandardInput "$dir\key.txt" -RedirectStandardOutput "$dir\o.txt" -RedirectStandardError "$dir\e.txt" -NoNewWindow -PassThru
+if (-not $p.WaitForExit(90000)) { 'testwait did not exit within 90 s'; $p.Kill() }
+Get-Content "$dir\o.txt", "$dir\e.txt"
+"exit code: $($p.ExitCode)"
 Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
 
 Show-Section 'test with stopexecutable + stoparguments'
-& "$dir\svc.exe" test 2>&1
-"exit code: $LASTEXITCODE"
+$p = Start-Process "$dir\svc.exe" test -RedirectStandardOutput "$dir\o.txt" -RedirectStandardError "$dir\e.txt" -NoNewWindow -PassThru
+if (-not $p.WaitForExit(90000)) { 'test did not exit within 90 s'; $p.Kill() }
+Get-Content "$dir\o.txt", "$dir\e.txt"
+"exit code: $($p.ExitCode)"
 Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
 
 Show-Section 'testwait without stoparguments (control)'
 Write-Config ''
-'x' | & "$dir\svc.exe" testwait 2>&1
-"exit code: $LASTEXITCODE"
+$p = Start-Process "$dir\svc.exe" testwait -RedirectStandardInput "$dir\key.txt" -RedirectStandardOutput "$dir\o.txt" -RedirectStandardError "$dir\e.txt" -NoNewWindow -PassThru
+if (-not $p.WaitForExit(90000)) { 'testwait did not exit within 90 s'; $p.Kill() }
+Get-Content "$dir\o.txt", "$dir\e.txt"
+"exit code: $($p.ExitCode)"
 Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force
+
+Show-Section "wrapper log"
+Show-File "$dir\svc.wrapper.log" 40

@@ -16,11 +16,12 @@ foreach ($key in $keys) {
     $user = "logon$n"
     $id = "logon$n"
     $dir = "C:\t\$id"
-    $pw = 'Lg!' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $pw = 'Lg!' + [guid]::NewGuid().ToString('N').Substring(0, 11)  # 14 chars, so net user does not prompt
     "::add-mask::$pw"
-    net user $user $pw /add | Out-Null
-    icacls C:\t /grant "${user}:(OI)(CI)RX" | Out-Null
+    net user $user $pw /add
+    if ($LASTEXITCODE -ne 0) { throw "could not create $user" }
     Get-WinSW $Flavor "$dir\svc.exe" | Out-Null
+    icacls C:\t /grant "${user}:(OI)(CI)RX" | Out-Null
     @"
 id: $id
 name: $id
