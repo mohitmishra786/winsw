@@ -49,6 +49,8 @@ jobs:
               dotnet new console -f net8.0 -n app -o . --force | Out-Null
               (Get-Content app.csproj) -replace '<TargetFramework>net8.0</TargetFramework>', "<TargetFramework>$tfm</TargetFramework>" -replace '<ImplicitUsings>enable</ImplicitUsings>', '' -replace '<Nullable>enable</Nullable>', '' | Set-Content app.csproj
               'class P { static void Main() { } }' | Set-Content Program.cs
+              # same id and version in every feed, so each consumer gets its own global packages folder
+              $env:NUGET_PACKAGES = "$pwd\packages"
               $pkgs = "$pwd\packages"
               dotnet add package WinSW --version 2.14.3 --source "$env:GITHUB_WORKSPACE\feed-$v" --package-directory $pkgs 2>&1 | Select-String -Pattern 'error|warn|added' | Out-Host
               $out = dotnet build -c Release --source "$env:GITHUB_WORKSPACE\feed-$v" 2>&1
