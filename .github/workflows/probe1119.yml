@@ -47,14 +47,13 @@ jobs:
 
           # 2. plain service, no WinSW: the SCM starts powershell directly as rtuser.
           # It is not a real service, so the SCM gives up after 30 s, but the probe runs first.
-          sc.exe create probe-raw binPath= "C:\Windows\System32\cmd.exe /c C:\Windows\System32\whoami.exe /groups /fo csv > C:\p\raw.csv 2>&1" obj= ".\rtuser" password= "$pw" | Out-Host
+          sc.exe create probe-raw binPath= "C:\Windows\System32\PING.EXE -n 300 127.0.0.1" obj= ".\rtuser" password= "$pw" | Out-Host
           sc.exe start probe-raw | Out-Host
 
-          Start-Sleep 40
+          Start-Sleep 20
           "winsw child (probe.ps1): $(Get-Content C:\p\winsw.txt)"
-          "raw service, no WinSW, raw.csv:"
-          Get-Item C:\p\raw.csv -ErrorAction SilentlyContinue | Format-List Length, LastWriteTime | Out-Host
-          Get-Content C:\p\raw.csv -ErrorAction SilentlyContinue | Out-Host
+          $raw = Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'rtuser' } | Select-Object -First 1
+          "raw service, no WinSW (ping.exe started by the SCM as rtuser, pid $($raw.ProcessId)): $(& .\probe1119\ptoken.ps1 -ProcessId $raw.ProcessId)"
           # who is the parent of the WinSW child
           $wp = (Get-CimInstance Win32_Service -Filter "Name='probe-winsw'").ProcessId
           "winsw wrapper pid=$wp (started by the SCM): $(& .\probe1119\ptoken.ps1 -ProcessId $wp)"
