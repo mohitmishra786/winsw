@@ -1,0 +1,52 @@
+name: roll 1016
+on:
+  push:
+    branches: [test-1016-roll]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, fix]
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Use the v2 code without the fix (the new test is kept)
+        if: matrix.variant == 'base'
+        run: git checkout bd2ec76b57cd0fbad9244b3e12e836789ddca570 -- src/WinSW.Core/LogAppenders.cs
+      - name: Build
+        working-directory: ./src
+        run: |
+          dotnet build WinSW.sln -c Release -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-x64 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+      - name: Unit test (5 times, each framework)
+        working-directory: ./src
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          $failed = 0
+          foreach ($i in 1..5) {
+            dotnet test -c Release --no-build WinSW.Tests\WinSW.Tests.csproj --filter "FullyQualifiedName~RollingSizeTimeLogAppenderTests" 2>&1 | Select-String 'Passed!|Failed!|Failed |Test Run Aborted|crash|ObjectDisposed|error' | Select-Object -First 8
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          "unit test runs failed: $failed of 5"
+          exit 0
+      - name: Service, x64 and NET462
+        shell: pwsh
+        run: |
+          $jobs = @(
+            Start-Job -ArgumentList "$PWD\eng\roll1016\roll-time.ps1", "$PWD\artifacts\publish\WinSW-x64.exe", 'roll-x64' { param($s, $e, $i) & $s -Exe $e -Id $i }
+            Start-Job -ArgumentList "$PWD\eng\roll1016\roll-time.ps1", "$PWD\artifacts\publish\WinSW.NET462.exe", 'roll-net462' { param($s, $e, $i) & $s -Exe $e -Id $i }
+          )
+          $jobs | Wait-Job | Receive-Job
+          exit 0
