@@ -22,6 +22,7 @@ jobs:
           "::add-mask::$pw"
           net user rtuser $pw /add | Out-Null
           net localgroup Administrators | Out-Host
+          net user rtuser | Select-String "Group Memberships" | Out-Host
           # allow service logon
           $sid = ([Security.Principal.NTAccount]'rtuser').Translate([Security.Principal.SecurityIdentifier]).Value
           secedit /export /cfg C:\p\sec.inf | Out-Null
@@ -31,7 +32,7 @@ jobs:
           Copy-Item probe1119\probe.ps1 C:\p\probe.ps1
           icacls C:\p /grant 'rtuser:(OI)(CI)M' | Out-Null
 
-          # 1. WinSW service as rtuser, wrapping the probe
+          # WinSW service as rtuser (not an administrator), wrapping the probe
           @"
           <service>
             <id>probe-winsw</id>
@@ -45,19 +46,9 @@ jobs:
           C:\p\winsw\svc.exe install | Out-Host
           sc.exe start probe-winsw | Out-Null
 
-          # 2. plain service, no WinSW: the SCM starts powershell directly as rtuser.
-          # It is not a real service, so the SCM gives up after 30 s, but the probe runs first.
-          sc.exe create probe-raw binPath= "C:\Windows\System32\PING.EXE -n 300 127.0.0.1" obj= ".\rtuser" password= "$pw" | Out-Host
-          sc.exe start probe-raw | Out-Host
-
           Start-Sleep 20
           "winsw child (probe.ps1): $(Get-Content C:\p\winsw.txt)"
-          $raw = Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'rtuser' } | Select-Object -First 1
-          "raw service, no WinSW (ping.exe started by the SCM as rtuser, pid $($raw.ProcessId)): $(& .\probe1119\ptoken.ps1 -ProcessId $raw.ProcessId)"
-          # who is the parent of the WinSW child
           $wp = (Get-CimInstance Win32_Service -Filter "Name='probe-winsw'").ProcessId
           "winsw wrapper pid=$wp (started by the SCM): $(& .\probe1119\ptoken.ps1 -ProcessId $wp)"
           "for reference, this runner step (admin, elevated): $(& .\probe1119\ptoken.ps1 -ProcessId $PID)"
-          sc.exe query probe-raw | Out-Host
-          Get-WinEvent -LogName System -MaxEvents 30 | Where-Object { $_.Message -like '*probe-raw*' } | Format-List TimeCreated, Id, Message | Out-Host
           exit 0
