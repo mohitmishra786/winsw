@@ -1,0 +1,43 @@
+name: triage
+on:
+  push:
+    branches: [test-triage]
+permissions:
+  contents: read
+jobs:
+  run:
+    name: ${{ matrix.script }} ${{ matrix.flavor }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { script: roll-time, flavor: v2-x64 }
+          - { script: roll-time, flavor: v2-net462 }
+          - { script: roll-time, flavor: v3-x64 }
+          - { script: roll-size, flavor: v2-x64 }
+          - { script: roll-size, flavor: v3-x64 }
+          - { script: args, flavor: v2-x64 }
+          - { script: args, flavor: v3-x64 }
+          - { script: env-exe, flavor: v2-x64 }
+          - { script: env-exe, flavor: v3-x64 }
+          - { script: testwait, flavor: v2-x64 }
+          - { script: name-case, flavor: v2-x64 }
+          - { script: name-case, flavor: v3-x64 }
+          - { script: same-exe, flavor: v2-x64 }
+          - { script: extension, flavor: v2-x64 }
+          - { script: extension, flavor: v2-net462 }
+          - { script: cjk-dir, flavor: v2-x64 }
+          - { script: servicelogon, flavor: v2-x64 }
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          "runner: $([Environment]::OSVersion.VersionString), time zone $((Get-TimeZone).Id)"
+          & .\triage\${{ matrix.script }}.ps1 -Flavor ${{ matrix.flavor }} *>&1 | Out-String -Stream
+          exit 0
