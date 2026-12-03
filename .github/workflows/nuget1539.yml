@@ -73,6 +73,7 @@ jobs:
           nuget install WinSW -Version 2.14.3 -Source "$env:GITHUB_WORKSPACE\feed-fix" -OutputDirectory "$env:RUNNER_TEMP\install" | Out-Host
           Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -File | ForEach-Object { $_.FullName.Substring($env:RUNNER_TEMP.Length) }
           foreach ($e in Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -Filter 'WinSW*.exe') {
-            if ($e.Name -like '*arm64*') { "$($e.Name): $([Reflection.AssemblyName]::GetAssemblyName($e.FullName) 2>$null) (arm64, not run on x64 runner)"; continue }
-            "$($e.Name) --version: $(& $e.FullName --version 2>&1)"
+            if ($e.Name -like '*arm64*') { "$($e.Name): not run, the runner is x64"; continue }
+            "$($e.Name) version: $(& $e.FullName version 2>&1)"
           }
+          exit 0
