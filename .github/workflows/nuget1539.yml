@@ -42,7 +42,8 @@ jobs:
         run: |
           foreach ($v in 'base', 'lib', 'tools') {
             foreach ($tfm in 'net8.0', 'net8.0-windows', 'net462') {
-              $d = "consume-$v-$tfm"
+              # outside the repo, so winsw's Directory.Build.props does not apply
+              $d = "$env:RUNNER_TEMP\consume-$v-$tfm"
               New-Item -ItemType Directory $d | Out-Null
               Push-Location $d
               dotnet new console -f net8.0 -n app -o . --force | Out-Null
@@ -54,7 +55,11 @@ jobs:
               $warn = @($out | Select-String -Pattern 'warning|error' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique)
               $copied = @(Get-ChildItem -Recurse bin -Filter 'WinSW*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
               "== $v / $tfm : build exit $LASTEXITCODE; WinSW exes in bin: $($copied -join ', ')"
-              $warn | Select-Object -First 5 | ForEach-Object { "   $_" }
+              $warn | Select-Object -First 3 | ForEach-Object { "   " + $_.Substring(0, [Math]::Min(300, $_.Length)) }
+              $assets = Get-Content obj\project.assets.json -Raw | ConvertFrom-Json
+              $t = $assets.targets.PSObject.Properties | Select-Object -First 1
+              $w = $t.Value.PSObject.Properties | Where-Object { $_.Name -like 'WinSW/*' } | Select-Object -First 1
+              "   assets ($($t.Name)): compile=$(($w.Value.compile.PSObject.Properties.Name) -join ',') runtime=$(($w.Value.runtime.PSObject.Properties.Name) -join ',')"
               Pop-Location
             }
           }
