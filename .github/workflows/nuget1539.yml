@@ -1,0 +1,59 @@
+name: nuget 1539
+on:
+  push:
+    branches: [test-1539-nuget]
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - uses: nuget/setup-nuget@v3
+        with:
+          nuget-version: '6.x'
+      - name: Build
+        working-directory: src
+        run: |
+          dotnet build WinSW.sln -c Release -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-x64 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-x86 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-arm64 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+      - name: Pack variants
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory feed-base, feed-lib, feed-tools | Out-Null
+          nuget pack WinSW.nuspec -Version 2.14.3 -OutputDirectory feed-base
+          Copy-Item nuget-test\lib.nuspec WinSW.lib.nuspec; nuget pack WinSW.lib.nuspec -Version 2.14.3 -OutputDirectory feed-lib
+          Copy-Item nuget-test\tools.nuspec WinSW.tools.nuspec; nuget pack WinSW.tools.nuspec -Version 2.14.3 -OutputDirectory feed-tools
+          foreach ($v in 'base', 'lib', 'tools') {
+            $p = Get-ChildItem "feed-$v\*.nupkg" | Select-Object -First 1
+            "== $v $($p.Name) $([math]::Round($p.Length / 1MB, 1)) MB"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $z = [IO.Compression.ZipFile]::OpenRead($p.FullName)
+            $z.Entries | Where-Object { $_.FullName -match '\.(exe|xml)$' } | ForEach-Object { "  $($_.FullName) $($_.Length)" }
+            $z.Dispose()
+          }
+      - name: Consume
+        shell: pwsh
+        run: |
+          foreach ($v in 'base', 'lib', 'tools') {
+            foreach ($tfm in 'net8.0', 'net8.0-windows', 'net462') {
+              $d = "consume-$v-$tfm"
+              New-Item -ItemType Directory $d | Out-Null
+              Push-Location $d
+              dotnet new console -f net8.0 -n app -o . --force | Out-Null
+              (Get-Content app.csproj) -replace '<TargetFramework>net8.0</TargetFramework>', "<TargetFramework>$tfm</TargetFramework>" | Set-Content app.csproj
+              $pkgs = "$pwd\packages"
+              dotnet add package WinSW --version 2.14.3 --source "$env:GITHUB_WORKSPACE\feed-$v" --package-directory $pkgs 2>&1 | Select-String -Pattern 'error|warn|added' | Out-Host
+              $out = dotnet build -c Release --source "$env:GITHUB_WORKSPACE\feed-$v" 2>&1
+              $warn = @($out | Select-String -Pattern 'warning|error' | ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique)
+              $copied = @(Get-ChildItem -Recurse bin -Filter 'WinSW*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+              "== $v / $tfm : build exit $LASTEXITCODE; WinSW exes in bin: $($copied -join ', ')"
+              $warn | Select-Object -First 5 | ForEach-Object { "   $_" }
+              Pop-Location
+            }
+          }
