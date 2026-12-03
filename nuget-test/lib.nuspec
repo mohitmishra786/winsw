@@ -26,8 +26,8 @@ More info about the wrapper is available in the projects GitHub repository.
   <files>
     <file src="artifacts\publish\WinSW.NET462.exe" target="lib\net462-full\WinSW.NET462.exe" />
     <file src="examples\sample-allOptions.xml" target="lib\net462-full\WinSW.NET462.xml" />
-    <file src="artifacts\publish\WinSW-x64.exe" target="lib\net8.0-windows\WinSW-x64.exe" />
-    <file src="artifacts\publish\WinSW-x86.exe" target="lib\net8.0-windows\WinSW-x86.exe" />
-    <file src="artifacts\publish\WinSW-arm64.exe" target="lib\net8.0-windows\WinSW-arm64.exe" />
+    <file src="artifacts\publish\WinSW-x64.exe" target="lib\net8.0-windows7.0\WinSW-x64.exe" />
+    <file src="artifacts\publish\WinSW-x86.exe" target="lib\net8.0-windows7.0\WinSW-x86.exe" />
+    <file src="artifacts\publish\WinSW-arm64.exe" target="lib\net8.0-windows7.0\WinSW-arm64.exe" />
   </files>
 </package>
