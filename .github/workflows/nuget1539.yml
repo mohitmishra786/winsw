@@ -25,11 +25,12 @@ jobs:
       - name: Pack variants
         shell: pwsh
         run: |
-          New-Item -ItemType Directory feed-base, feed-lib, feed-tools | Out-Null
+          New-Item -ItemType Directory feed-base, feed-lib, feed-tools, feed-fix | Out-Null
           nuget pack WinSW.nuspec -Version 2.14.3 -OutputDirectory feed-base
           Copy-Item nuget-test\lib.nuspec WinSW.lib.nuspec; nuget pack WinSW.lib.nuspec -Version 2.14.3 -OutputDirectory feed-lib
           Copy-Item nuget-test\tools.nuspec WinSW.tools.nuspec; nuget pack WinSW.tools.nuspec -Version 2.14.3 -OutputDirectory feed-tools
-          foreach ($v in 'base', 'lib', 'tools') {
+          Copy-Item nuget-test\fix.nuspec WinSW.fix.nuspec; nuget pack WinSW.fix.nuspec -Version 2.14.3 -OutputDirectory feed-fix
+          foreach ($v in 'base', 'lib', 'tools', 'fix') {
             $p = Get-ChildItem "feed-$v\*.nupkg" | Select-Object -First 1
             "== $v $($p.Name) $([math]::Round($p.Length / 1MB, 1)) MB"
             Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -40,7 +41,7 @@ jobs:
       - name: Consume
         shell: pwsh
         run: |
-          foreach ($v in 'base', 'lib', 'tools') {
+          foreach ($v in 'base', 'lib', 'tools', 'fix') {
             foreach ($tfm in 'net8.0', 'net8.0-windows', 'net462') {
               # outside the repo, so winsw's Directory.Build.props does not apply
               $d = "$env:RUNNER_TEMP\consume-$v-$tfm"
@@ -64,4 +65,14 @@ jobs:
               "   assets ($($t.Name)): compile=$(($w.Value.compile.PSObject.Properties.Name) -join ',') runtime=$(($w.Value.runtime.PSObject.Properties.Name) -join ',')"
               Pop-Location
             }
+          }
+      - name: Install and run the fix package
+        shell: pwsh
+        run: |
+          $env:NUGET_PACKAGES = "$env:RUNNER_TEMP\install-cache"
+          nuget install WinSW -Version 2.14.3 -Source "$env:GITHUB_WORKSPACE\feed-fix" -OutputDirectory "$env:RUNNER_TEMP\install" | Out-Host
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -File | ForEach-Object { $_.FullName.Substring($env:RUNNER_TEMP.Length) }
+          foreach ($e in Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -Filter 'WinSW*.exe') {
+            if ($e.Name -like '*arm64*') { "$($e.Name): $([Reflection.AssemblyName]::GetAssemblyName($e.FullName) 2>$null) (arm64, not run on x64 runner)"; continue }
+            "$($e.Name) --version: $(& $e.FullName --version 2>&1)"
           }
