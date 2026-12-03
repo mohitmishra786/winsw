@@ -1,0 +1,62 @@
+name: probe 1119
+on:
+  push:
+    branches: [test-1119-elevated]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Get WinSW 2.14.2
+        run: gh release download v2.14.2 -R winsw/winsw -p WinSW.NET462.exe -O C:\p\winsw\svc.exe --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+      - name: Probe
+        shell: pwsh
+        run: |
+          $pw = 'Rt!' + [guid]::NewGuid().ToString('N').Substring(0, 11)
+          "::add-mask::$pw"
+          net user rtuser $pw /add | Out-Null
+          net localgroup Administrators | Out-Host
+          # allow service logon
+          $sid = ([Security.Principal.NTAccount]'rtuser').Translate([Security.Principal.SecurityIdentifier]).Value
+          secedit /export /cfg C:\p\sec.inf | Out-Null
+          (Get-Content C:\p\sec.inf) -replace '^SeServiceLogonRight = (.*)$', "SeServiceLogonRight = `$1,*$sid" | Set-Content C:\p\sec2.inf
+          if (-not (Select-String -Path C:\p\sec2.inf -Pattern '^SeServiceLogonRight')) { Add-Content C:\p\sec2.inf "SeServiceLogonRight = *$sid" }
+          secedit /configure /db C:\p\sec.sdb /cfg C:\p\sec2.inf /areas USER_RIGHTS | Out-Null
+          Copy-Item probe1119\probe.ps1 C:\p\probe.ps1
+          icacls C:\p /grant 'rtuser:(OI)(CI)M' | Out-Null
+
+          # 1. WinSW service as rtuser, wrapping the probe
+          @"
+          <service>
+            <id>probe-winsw</id>
+            <name>probe-winsw</name>
+            <description>probe</description>
+            <executable>powershell.exe</executable>
+            <arguments>-NoProfile -ExecutionPolicy Bypass -Command "C:\p\probe.ps1 -Out C:\p\winsw.txt; Start-Sleep 600"</arguments>
+            <serviceaccount><domain>.</domain><user>rtuser</user><password>$pw</password></serviceaccount>
+          </service>
+          "@ | Set-Content C:\p\winsw\svc.xml
+          C:\p\winsw\svc.exe install | Out-Host
+          sc.exe start probe-winsw | Out-Null
+
+          # 2. plain service, no WinSW: the SCM starts powershell directly as rtuser.
+          # It is not a real service, so the SCM gives up after 30 s, but the probe runs first.
+          sc.exe create probe-raw binPath= "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\p\probe.ps1 -Out C:\p\raw.txt" obj= ".\rtuser" password= "$pw" | Out-Host
+          sc.exe start probe-raw | Out-Null
+
+          # 3. scheduled task as rtuser (batch logon)
+          $a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\p\probe.ps1 -Out C:\p\task.txt'
+          Register-ScheduledTask -TaskName probe-task -Action $a -User rtuser -Password $pw -RunLevel Limited | Out-Null
+          Start-ScheduledTask -TaskName probe-task
+
+          Start-Sleep 40
+          foreach ($f in 'winsw', 'raw', 'task') { "$f`t$(if (Test-Path C:\p\$f.txt) { Get-Content C:\p\$f.txt } else { 'no output' })" }
+          # who is the parent of the WinSW child
+          $wp = (Get-CimInstance Win32_Service -Filter "Name='probe-winsw'").ProcessId
+          "winsw wrapper pid=$wp"
