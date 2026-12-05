@@ -72,8 +72,14 @@ jobs:
           $env:NUGET_PACKAGES = "$env:RUNNER_TEMP\install-cache"
           nuget install WinSW -Version 2.14.3 -Source "$env:GITHUB_WORKSPACE\feed-fix" -OutputDirectory "$env:RUNNER_TEMP\install" | Out-Host
           Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -File | ForEach-Object { $_.FullName.Substring($env:RUNNER_TEMP.Length) }
+          $sample = Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -Filter 'sample-allOptions.xml' | Select-Object -First 1
           foreach ($e in Get-ChildItem -Recurse "$env:RUNNER_TEMP\install" -Filter 'WinSW*.exe') {
             if ($e.Name -like '*arm64*') { "$($e.Name): not run, the runner is x64"; continue }
-            "$($e.Name) version: $(& $e.FullName version 2>&1)"
+            "$($e.Name) version (as installed): $(& $e.FullName version 2>&1 | Select-Object -First 1)"
+            $cfg = [IO.Path]::ChangeExtension($e.FullName, '.xml')
+            if (-not (Test-Path $cfg)) {
+              Copy-Item $sample.FullName $cfg
+              "$($e.Name) version (docs sample copied next to it): $(& $e.FullName version 2>&1 | Select-Object -First 1)"
+            }
           }
           exit 0
