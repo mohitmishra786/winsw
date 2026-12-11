@@ -1,0 +1,80 @@
+name: requiredPrivileges service test
+
+on:
+  push:
+    branches: [test-1119-required-privileges]
+
+permissions:
+  contents: read
+
+jobs:
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        working-directory: ./src
+        run: |
+          dotnet build WinSW.sln --configuration Release -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-x64 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+      - name: Create user
+        shell: pwsh
+        run: |
+          # net user asks for confirmation for passwords longer than 14 characters
+          $pw = 'Rt!' + [guid]::NewGuid().ToString('N').Substring(0, 11)
+          "::add-mask::$pw"
+          "RT_PASSWORD=$pw" | Add-Content $env:GITHUB_ENV
+          net user rtuser $pw /add
+          if ($LASTEXITCODE -ne 0) { throw "net user failed" }
+          net user rtuser | Select-String 'Local Group'
+      - name: Services
+        shell: pwsh
+        run: |
+          $acct = "<serviceaccount><domain>.</domain><user>rtuser</user><password>$env:RT_PASSWORD</password><allowservicelogon>true</allowservicelogon></serviceaccount>"
+          $yamlAcct = "serviceAccount:`n    domain: .`n    user: rtuser`n    password: '$env:RT_PASSWORD'`n    allowServiceLogon: true"
+          $cases = @(
+            @{ Name = 'default';  Exe = 'WinSW.NET462.exe'; Format = 'xml';  Privs = $null },
+            @{ Name = 'xml';      Exe = 'WinSW.NET462.exe'; Format = 'xml';  Privs = @('SeChangeNotifyPrivilege') },
+            @{ Name = 'yaml';     Exe = 'WinSW.NET462.exe'; Format = 'yml';  Privs = @('SeChangeNotifyPrivilege') },
+            @{ Name = 'two';      Exe = 'WinSW.NET462.exe'; Format = 'xml';  Privs = @('SeChangeNotifyPrivilege', 'SeIncreaseWorkingSetPrivilege') },
+            @{ Name = 'x64';      Exe = 'WinSW-x64.exe';    Format = 'xml';  Privs = @('SeChangeNotifyPrivilege') }
+          )
+          foreach ($c in $cases) {
+            $id = "rp-$($c.Name)"
+            $dir = "C:\rp\$($c.Name)"
+            Write-Host "::group::$($c.Name)"
+            try {
+              New-Item -ItemType Directory -Force $dir | Out-Null
+              Copy-Item "artifacts\publish\$($c.Exe)" "$dir\svc.exe"
+              Copy-Item test-1119\app.ps1, test-1119\Tok.cs $dir
+              if ($c.Format -eq 'xml') {
+                $p = if ($c.Privs) { "<requiredPrivileges>" + (($c.Privs | ForEach-Object { "<privilege>$_</privilege>" }) -join '') + "</requiredPrivileges>" } else { '' }
+                "<service><id>$id</id><name>$id</name><description>test</description><executable>powershell.exe</executable><arguments>-NoProfile -ExecutionPolicy Bypass -File &quot;%BASE%\app.ps1&quot;</arguments>$acct$p</service>" | Set-Content "$dir\svc.xml"
+              } else {
+                $p = "requiredPrivileges:`n" + (($c.Privs | ForEach-Object { "    - $_" }) -join "`n")
+                "id: $id`nname: $id`ndescription: test`nexecutable: powershell.exe`narguments: -NoProfile -ExecutionPolicy Bypass -File `"%BASE%\app.ps1`"`n$yamlAcct`n$p" | Set-Content "$dir\svc.yml"
+              }
+              icacls $dir /grant 'rtuser:(OI)(CI)M' | Out-Null
+              & "$dir\svc.exe" install | Out-Host
+              $sid = ([Security.Principal.NTAccount]'rtuser').Translate([Security.Principal.SecurityIdentifier]).Value
+              sc.exe sdset $id "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCSWRPWPDTLOCRRC;;;$sid)" | Out-Null
+              sc.exe qprivs $id | Out-Host
+              sc.exe start $id | Out-Null
+              Start-Sleep 40
+              Write-Host "== events.log"; Get-Content "$dir\events.log" -ErrorAction SilentlyContinue | Out-Host
+              $starts = @(Select-String -Path "$dir\events.log" -Pattern '^START' -ErrorAction SilentlyContinue).Count
+              Write-Host "RESULT $($c.Name) starts=$starts state=$((Get-Service $id).Status)"
+            }
+            finally {
+              sc.exe stop $id | Out-Null
+              Start-Sleep 5
+              Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$dir*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              sc.exe delete $id | Out-Null
+            }
+            Write-Host "::endgroup::"
+          }
