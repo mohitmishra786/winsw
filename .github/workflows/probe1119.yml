@@ -1,0 +1,78 @@
+name: 1119 integrity and privileges probe
+
+on:
+  push:
+    branches: [test-1119-integrity]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Prepare
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v2.14.2 -R winsw/winsw -p WinSW.NET462.exe -O winsw.exe
+          (Get-Item winsw.exe).VersionInfo.ProductVersion
+          # net user asks for confirmation for passwords longer than 14 characters
+          $pw = 'Rt!' + [guid]::NewGuid().ToString('N').Substring(0, 11)
+          "::add-mask::$pw"
+          "RT_PASSWORD=$pw" | Add-Content $env:GITHUB_ENV
+          net user rtuser $pw /add
+          if ($LASTEXITCODE -ne 0) { throw "net user failed" }
+          net user rtuser | Select-String 'Local Group'
+      - name: Probe
+        shell: pwsh
+        run: |
+          $cases = @(
+            @{ Name = 'default';     Mode = 'none';        Privs = $false },
+            @{ Name = 'lower';       Mode = 'lower';       Privs = $false },
+            @{ Name = 'removeprivs'; Mode = 'removeprivs'; Privs = $false },
+            @{ Name = 'scprivs';     Mode = 'none';        Privs = $true }
+          )
+          foreach ($c in $cases) {
+            $id = "p1119-$($c.Name)"
+            $dir = "C:\p1119\$($c.Name)"
+            Write-Host "::group::$($c.Name)"
+            try {
+              New-Item -ItemType Directory -Force $dir | Out-Null
+              Copy-Item winsw.exe "$dir\svc.exe"
+              Copy-Item probe\probe.ps1, probe\Tok.cs $dir
+              Set-Content "$dir\mode.txt" $c.Mode
+              @"
+          <service>
+            <id>$id</id>
+            <name>$id</name>
+            <description>1119 probe</description>
+            <executable>powershell.exe</executable>
+            <arguments>-NoProfile -ExecutionPolicy Bypass -File "%BASE%\probe.ps1"</arguments>
+            <env name="SERVICE_ID" value="$id"/>
+            <serviceaccount><domain>.</domain><user>rtuser</user><password>$env:RT_PASSWORD</password><allowservicelogon>true</allowservicelogon></serviceaccount>
+          </service>
+          "@ | Set-Content "$dir\svc.xml"
+              icacls $dir /grant 'rtuser:(OI)(CI)M' | Out-Null
+              & "$dir\svc.exe" install | Out-Host
+              if ($c.Privs) { sc.exe privs $id SeChangeNotifyPrivilege | Out-Host }
+              sc.exe start $id | Out-Null
+              $deadline = (Get-Date).AddSeconds(60)
+              while ((Get-Date) -lt $deadline -and -not ((Test-Path "$dir\result.txt") -and (Select-String -Path "$dir\result.txt" -Pattern '^done$' -Quiet))) { Start-Sleep 2 }
+              Get-Content "$dir\result.txt" -ErrorAction SilentlyContinue | Out-Host
+              # The wrapper process itself, read from outside
+              $svcPid = (Get-CimInstance Win32_Service -Filter "Name='$id'").ProcessId
+              Write-Host "wrapper pid: $svcPid"
+            }
+            finally {
+              sc.exe stop $id | Out-Null
+              Start-Sleep 5
+              Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$dir*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              sc.exe delete $id | Out-Null
+            }
+            Write-Host "::endgroup::"
+          }
