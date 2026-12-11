@@ -1,0 +1,86 @@
+name: 482 real service test
+
+on:
+  push:
+    branches: [test-482-service]
+
+permissions:
+  contents: read
+
+jobs:
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build patched WinSW
+        working-directory: ./src
+        run: |
+          dotnet build WinSW.sln --configuration Release -p:Version=2.14.3
+          dotnet publish -c Release -f net8.0-windows -r win-x64 --self-contained WinSW\WinSW.csproj -p:Version=2.14.3
+      - name: Collect binaries
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory bin | Out-Null
+          Copy-Item artifacts/publish/WinSW.NET462.exe bin/fix-NET462.exe
+          Copy-Item artifacts/publish/WinSW-x64.exe bin/fix-x64.exe
+          gh release download v2.14.2 -R winsw/winsw -p WinSW.NET462.exe -O bin/v2142-NET462.exe
+          gh release download v2.14.2 -R winsw/winsw -p WinSW-x64.exe -O bin/v2142-x64.exe
+          Get-ChildItem bin | ForEach-Object { "{0} {1}" -f $_.Name, $_.VersionInfo.ProductVersion }
+      - name: Services
+        shell: pwsh
+        run: |
+          foreach ($exe in Get-ChildItem bin) {
+            $name = $exe.BaseName
+            $id = "t482-$name"
+            $dir = "C:\t482\$name"
+            Write-Host "::group::$name"
+            try {
+              New-Item -ItemType Directory -Force $dir | Out-Null
+              Copy-Item $exe.FullName "$dir\svc.exe"
+              'while ($true) { "line $([DateTime]::Now.ToString(''HH:mm:ss.fff'')) " + (''x'' * 100); Start-Sleep -Milliseconds 100 }' | Set-Content "$dir\app.ps1"
+              @"
+          <service>
+            <id>$id</id>
+            <name>$id</name>
+            <description>482 test</description>
+            <executable>powershell.exe</executable>
+            <arguments>-NoProfile -ExecutionPolicy Bypass -File "%BASE%\app.ps1"</arguments>
+            <log mode="roll-by-size">
+              <sizeThreshold>1</sizeThreshold>
+              <keepFiles>3</keepFiles>
+            </log>
+          </service>
+          "@ | Set-Content "$dir\svc.xml"
+              # The oldest rolled file is read-only, so deleting it during the roll fails.
+              Set-Content "$dir\svc.2.out.log" 'old'
+              Set-ItemProperty "$dir\svc.2.out.log" -Name IsReadOnly -Value $true
+              & "$dir\svc.exe" install | Out-Host
+              sc.exe start $id | Out-Null
+              Start-Sleep 30
+              $state = (Get-Service $id).Status
+              $children = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'powershell.exe' -and $_.CommandLine -like "*$dir*" })
+              $size1 = (Get-Item "$dir\svc.out.log").Length
+              Start-Sleep 5
+              $size2 = (Get-Item "$dir\svc.out.log").Length
+              Write-Host "RESULT $name service=$state children=$($children.Count) out.log size $size1 -> $size2"
+              Get-ChildItem $dir -Filter *.log | ForEach-Object { "{0} {1}" -f $_.Name, $_.Length } | Out-Host
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-2) } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -like "*$id*" -or $_.Message -like '*roll*' -or $_.Message -like '*svc.exe*' } |
+                Select-Object -First 5 | ForEach-Object { "event $($_.ProviderName) $($_.Id): $(($_.Message -split "`n")[0..4] -join ' / ')" } | Out-Host
+            }
+            finally {
+              sc.exe stop $id | Out-Null
+              Start-Sleep 5
+              Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$dir*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              sc.exe delete $id | Out-Null
+              Set-ItemProperty "$dir\svc.2.out.log" -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+            }
+            Write-Host "::endgroup::"
+          }
