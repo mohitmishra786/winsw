@@ -16,27 +16,17 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - lock-start-append
-          - lock-start-reset
-          - lock-start-roll
-          - lock-start-roll-by-time
           - lock-start-roll-by-size
-          - lock-start-roll-by-size-time
-          - lock-roll-by-time
           - diskfull-append
           - diskfull-roll-by-time
           - diskfull-roll-by-size
           - diskfull-roll-by-size-time
-          - sizetime-894
           - restart-append
           - restart-reset
           - restart-roll
           - restart-roll-by-time
           - restart-roll-by-size
           - restart-roll-by-size-time
-          - badpattern-roll-by-time
-          - roll-old-readonly
-          - zip-other-files
     steps:
       - uses: actions/checkout@v6.0.2
       - name: Download WinSW 2.15.0

@@ -53,7 +53,20 @@ function Hold([string[]]$paths, [int]$seconds) {
     Write-Host "locked for $seconds s: $($paths -join ', ')"
 }
 
-function LogBytes { (Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Where-Object Name -notlike '*.wrapper.log' | Measure-Object Length -Sum).Sum }
+# Sizes from an open handle: the directory entry is not updated while WinSW keeps the file open.
+function Size([string]$path) {
+    try { $s = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite,Delete'); try { $s.Length } finally { $s.Dispose() } } catch { -1 }
+}
+function LogBytes {
+    $sum = 0
+    Get-ChildItem $logDir -Filter *.log -ErrorAction SilentlyContinue | Where-Object Name -notlike '*.wrapper.log' | ForEach-Object { $n = Size $_.FullName; if ($n -gt 0) { $sum += $n } }
+    $sum
+}
+function OutErr {
+    $o = Get-ChildItem $logDir -Filter *.out.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+    $e = Get-ChildItem $logDir -Filter *.err.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+    "out=$(if ($o) { Size $o.FullName }) err=$(if ($e) { Size $e.FullName })"
+}
 
 function Snapshot([string]$label) {
     $svc = Get-CimInstance Win32_Service -Filter "Name='$id'"
@@ -63,12 +76,12 @@ function Snapshot([string]$label) {
     $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' -and $_.Message -like '*svc.exe*' })
     $logging = if ($b2 -gt $b1) { 'growing' } else { 'stalled' }
-    Write-Host "RESULT $Case [$label] service=$($svc.State) wrapper=$($wrapper.Count) children=$($children.Count) logs=$logging ($b1 -> $b2 bytes) crashes=$($crash.Count)"
+    Write-Host "RESULT $Case [$label] service=$($svc.State) wrapper=$($wrapper.Count) children=$($children.Count) logs=$logging ($b1 -> $b2 bytes; $(OutErr)) crashes=$($crash.Count)"
 }
 
 function Report {
     Write-Host '--- files'
-    Get-ChildItem $logDir -ErrorAction SilentlyContinue | ForEach-Object { '{0,-45} {1,10} {2:HH:mm:ss}' -f $_.Name, $_.Length, $_.LastWriteTime } | Out-Host
+    Get-ChildItem $logDir -ErrorAction SilentlyContinue | ForEach-Object { '{0,-45} {1,10} {2:HH:mm:ss}' -f $_.Name, (Size $_.FullName), $_.LastWriteTime } | Out-Host
     Write-Host '--- events'
     $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated)
     $all | Where-Object { $_.ProviderName -in '.NET Runtime', 'Application Error' -and $_.Message -like '*svc.exe*' } |
@@ -150,7 +163,7 @@ try {
             Start-Svc
             $deadline = (Get-Date).AddSeconds(120)
             while ((Get-Date) -lt $deadline) {
-                $starts = @(Select-String -Path "$dir\events.log" -Pattern ' START ' -ErrorAction SilentlyContinue).Count
+                $starts = if (Test-Path "$dir\events.log") { @(Select-String -Path "$dir\events.log" -Pattern ' START ').Count } else { 0 }
                 if ($starts -ge 6) { break }
                 Start-Sleep 2
             }
