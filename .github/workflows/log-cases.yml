@@ -9,27 +9,68 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: log-robustness
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build the fix
+        working-directory: ./src
+        run: dotnet build WinSW.sln --configuration Release -p:Version=2.15.1
+      - name: Collect
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory bin | Out-Null
+          Copy-Item artifacts/publish/WinSW.NET462.exe bin/fix.exe
+          gh release download v2.15.0 -R winsw/winsw -p WinSW.NET462.exe -O bin/v2150.exe
+          Get-ChildItem bin | ForEach-Object { "{0} {1}" -f $_.Name, $_.VersionInfo.ProductVersion }
+          "log-robustness at $(git rev-parse HEAD)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: bin
+
   case:
+    needs: build
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        exe: [v2150, fix]
         case:
+          - lock-start-append
+          - lock-start-reset
+          - lock-start-roll
+          - lock-start-roll-by-time
+          - lock-start-roll-by-size
+          - lock-start-roll-by-size-time
+          - lock-roll-by-time
           - diskfull-append
           - diskfull-roll-by-time
           - diskfull-roll-by-size
           - diskfull-roll-by-size-time
+          - sizetime-894
+          - restart-append
+          - restart-roll-by-size-time
+          - badpattern-roll-by-time
+          - roll-old-readonly
+          - zip-other-files
     steps:
       - uses: actions/checkout@v6.0.2
-      - name: Download WinSW 2.15.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: ${{ matrix.case }} with ${{ matrix.exe }}
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v2.15.0 -R winsw/winsw -p WinSW.NET462.exe -O winsw.exe
-          "WinSW $((Get-Item winsw.exe).VersionInfo.ProductVersion)"
-          [Environment]::OSVersion.VersionString
-      - name: ${{ matrix.case }}
-        shell: pwsh
-        run: ./cases/run.ps1 -Case ${{ matrix.case }} -Exe (Resolve-Path winsw.exe)
+          "WinSW $((Get-Item bin/${{ matrix.exe }}.exe).VersionInfo.ProductVersion)"
+          ./cases/run.ps1 -Case ${{ matrix.case }} -Exe (Resolve-Path bin/${{ matrix.exe }}.exe)

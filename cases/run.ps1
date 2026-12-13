@@ -117,7 +117,7 @@ try {
             Start-Svc
             Start-Sleep 8
             Snapshot 'while the log file is locked'
-            Start-Sleep 20
+            Start-Sleep 30
             Snapshot 'after the lock is released'
         }
         '^lock-roll-by-time$' {
@@ -155,6 +155,7 @@ try {
             Start-Svc
             Start-Sleep 20
             Snapshot 'threshold 1 KB, 20 s'
+            Write-Host "rolled files: $(@(Get-ChildItem $logDir -Filter 'svc.*.#*.out.log').Count)"
         }
         '^restart-(.+)$' {
             $mode = $Matches[1]
