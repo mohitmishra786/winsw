@@ -140,7 +140,7 @@ try {
             $logDir = 'X:\logs'
             Install $modes[$mode]
             $free = (Get-PSDrive X).Free
-            fsutil file createnew X:\fill.bin ($free - 200KB) | Out-Null
+            fsutil file createnew X:\fill.bin ($free - 16KB) | Out-Null
             Write-Host "free space left: $((Get-PSDrive X).Free) bytes"
             Start-Svc
             Start-Sleep 20
